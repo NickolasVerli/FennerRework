@@ -1,34 +1,46 @@
 # Fenner Control
 
-Painel de bateria para o mouse **PCYES Fenner 8K** (PMGFBV8K), feito para uso pessoal.
+Software completo e pessoal para o mouse **PCYES Fenner 8K** (PMGFBV8K), feito para substituir o
+programa original com uma interface moderna. Uso pessoal, sem vínculo com a PCYES.
 
-- Porcentagem da bateria em tempo real, inclusive durante a carga
-- Estimativa de tempo até 100% / autonomia restante
-- Avisos do Windows: bateria baixa (10/15/20/30%), crítica e carga completa
-- Ícone na bandeja com a porcentagem, gráfico das últimas 24h
-- Opção de iniciar com o Windows
+## O que ele faz
 
-## Como instalar em outro PC
+- **Bateria em tempo real**, inclusive durante a carga, com estimativa de tempo, gráfico de 24 h,
+  ícone na bandeja com a porcentagem e avisos do Windows (bateria baixa, crítica e carga completa)
+- **DPI**: até 6 estágios (50 a 26000, passo 50), cor do LED por estágio, estágio ativo e predefinições
+- **Botões**: 5 botões, botão de DPI e roda; mouse, DPI, multimídia, navegador, atalhos prontos,
+  combinação de teclas personalizada, macro ou desativado
+- **Macros**: gravação pelo teclado com atrasos reais, edição de atrasos, reordenação; modos
+  "repetir N vezes", "até apertar outra tecla" e "enquanto segurar"
+- **Desempenho**: polling de 125 a 8000 Hz, LOD 1/2 mm, debounce, ripple control, angle snapping e motion sync
+- **Energia**: tempos de repouso leve e profundo
+- **Perfis**: vários perfis, exportar/importar e importação automática do software original (`pro.data`)
+- Só envia ao mouse o que mudou; tudo fica registrado em `%APPDATA%\FennerControl\fenner.log`
+
+## Como instalar
 
 1. Baixe o repositório (Code → Download ZIP) e extraia.
-2. Dê dois cliques em `build.cmd`. Ele compila com o compilador C# que já vem no Windows
-   (.NET Framework 4) e abre o `FennerControl.exe`. Não precisa instalar nada.
-3. No painel, ligue **Iniciar com o Windows** se quiser.
+2. Dê dois cliques em `build.cmd`. Ele compila com o compilador C#/WPF que já vem no Windows
+   (.NET Framework 4.x) e abre o `FennerControl.exe`. Não precisa instalar nada.
+3. Em **Configurações**, ligue **Iniciar com o Windows** se quiser.
 
-Configurações e histórico ficam em `%APPDATA%\FennerControl`.
+Na primeira execução, se o software original estiver instalado, os perfis dele são importados.
 
-## Como funciona
+## Protocolo (receptor 8K, VID `1D57` PID `205C`)
 
-O receptor 8K (VID `1D57`, PID `205C`) expõe uma coleção HID com Usage Page `0x000A`
-(relatórios de entrada de 5 bytes). A cada ~2 s ele envia:
+Leitura: coleção HID Usage Page `0x000A` (relatórios de 5 bytes) envia `03 8C <tipo> <a> <b>` —
+`40` bateria (`a` = estado: 3 carregando, 2 completo; `b` = %), `10` estágio de DPI, `20` polling.
 
-```
-03 8C 40 <estado> <porcentagem>
-```
+Escrita: relatórios *feature* na coleção Usage Page `0x000B`. Checksum = soma de 16 bits (big-endian)
+dos bytes a partir do índice 3.
 
-`estado`: `3` = carregando, `2` = completo, outro valor = na bateria. O app só **lê** esses
-relatórios; não envia comandos ao mouse. Botões, DPI e macros continuam no software original
-(`C:\Program Files (x86)\Fenner\Mouse.exe`).
+| Cmd | Bytes | Conteúdo |
+|-----|-------|----------|
+| `04` | 56 | LOD, ripple, máscara de estágios, angle snap, motion sync, 8 DPIs (`DPI/50-1`, LSB e MSB), estágio atual, cores RGB |
+| `05` | 15 | modo/brilho/velocidade do LED, repouso profundo (min), repouso leve (×0,5 min), debounce (×2 ms) |
+| `06` | 9 | `((polling+1)<<4) \| (normal+1)` e complemento |
+| `08` | 59 | 18 slots × (código, modificador, tecla) |
+| `09` | 111 | macro (enviada em 2 relatórios de 64 bytes `09 40 página parte`), páginas 1/5/9/13/17 |
+| `0C` | 10 | restaurar padrão de fábrica |
 
-`tools/FennerProbe.ps1` é o script de diagnóstico usado para confirmar o protocolo
-(lista as interfaces HID do mouse e registra os relatórios recebidos).
+`tools/FennerProbe.ps1` é o script de diagnóstico que registra os relatórios recebidos.
