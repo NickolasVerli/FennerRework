@@ -126,7 +126,6 @@ namespace FennerControl
 
         volatile bool running;
         Thread reader;
-        FileStream current;
         readonly object sendLock = new object();
         public bool Connected;
         public string ModeText = "";
@@ -171,7 +170,7 @@ namespace FennerControl
         public void Start()
         {
             running = true;
-            reader = new Thread(ReadLoop);
+            reader = new Thread(MonitorLoop);
             reader.IsBackground = true;
             reader.Start();
         }
@@ -179,7 +178,7 @@ namespace FennerControl
         public void Stop()
         {
             running = false;
-            try { if (current != null) current.Dispose(); } catch { }
+            lock (streamsLock) { foreach (var f in streams.Values) { try { f.Dispose(); } catch { } } }
         }
 
         void Fire(bool ok, string text)
@@ -188,62 +187,93 @@ namespace FennerControl
             var e = ConnectionChanged; if (e != null) e(ok, text);
         }
 
-        void ReadLoop()
+        readonly object streamsLock = new object();
+        readonly Dictionary<string, FileStream> streams = new Dictionary<string, FileStream>();
+
+        public static string ModeName(ushort pid)
         {
-            bool lastOk = true, first = true;
+            if (pid == 0x205C) return "Com fio (cabo)";
+            if (pid == 0xFA65) return "Sem fio 8K";
+            if (pid == 0xFA60) return "Sem fio";
+            return "PID " + pid.ToString("X4");
+        }
+
+        // Lê ao mesmo tempo de todas as interfaces de eventos (mouse no cabo e receptor)
+        void MonitorLoop()
+        {
+            string lastText = null; bool lastOk = false; bool logged = false;
             while (running)
             {
-                HidInfo input = null;
-                try
+                List<HidInfo> all = null;
+                try { all = Enumerate(); } catch (Exception ex) { Log.W("Erro ao enumerar: " + ex.Message); }
+                if (all != null)
                 {
-                    foreach (var i in Enumerate())
-                        if ((i.UsagePage == 0x000A || i.UsagePage >= 0xFF00) && i.InLen >= 5) { input = i; break; }
-                }
-                catch (Exception ex) { Log.W("Erro ao enumerar: " + ex.Message); }
-
-                if (input == null)
-                {
-                    if (lastOk || first) Fire(false, "Receptor não encontrado");
-                    lastOk = false; first = false;
-                    Thread.Sleep(3000);
-                    continue;
-                }
-                var h = Native.CreateFile(input.Path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-                if (h.IsInvalid)
-                {
-                    if (lastOk || first) Fire(false, "Sem acesso ao receptor");
-                    lastOk = false; first = false;
-                    Thread.Sleep(3000);
-                    continue;
-                }
-                ModeText = input.Pid == 0xFA65 ? "Sem fio 8K" : input.Pid == 0x205C ? "Sem fio" : input.Pid == 0xFA60 ? "Com fio" : "PID " + input.Pid.ToString("X4");
-                Log.W("Receptor conectado: " + ModeText + " " + input.Path);
-                try
-                {
-                    foreach (var i in Enumerate())
-                        Log.W(string.Format("  interface PID {0:X4} UP {1:X4} U {2:X2} in={3} out={4} feat={5}", i.Pid, i.UsagePage, i.Usage, i.InLen, i.OutLen, i.FeatLen));
-                }
-                catch { }
-                Fire(true, ModeText);
-                lastOk = true; first = false;
-                var buf = new byte[input.InLen];
-                try
-                {
-                    using (var fs = new FileStream(h, FileAccess.ReadWrite, Math.Max(input.InLen, 1), false))
+                    if (!logged || all.Count != lastCount)
                     {
-                        current = fs;
-                        while (running)
-                        {
-                            int n = fs.Read(buf, 0, buf.Length);
-                            if (n <= 0) break;
-                            Handle(buf, n);
-                        }
+                        lastCount = all.Count; logged = true;
+                        foreach (var i in all)
+                            Log.W(string.Format("  interface PID {0:X4} UP {1:X4} U {2:X2} in={3} out={4} feat={5}", i.Pid, i.UsagePage, i.Usage, i.InLen, i.OutLen, i.FeatLen));
+                    }
+                    foreach (var i in all)
+                    {
+                        if (!((i.UsagePage == 0x000A || i.UsagePage >= 0xFF00) && i.InLen == 5)) continue;
+                        bool have;
+                        lock (streamsLock) have = streams.ContainsKey(i.Path);
+                        if (!have) StartReader(i);
+                    }
+                    bool wired = false, dongle8k = false, other = false; ushort otherPid = 0;
+                    lock (streamsLock)
+                        foreach (var i in all)
+                            if (streams.ContainsKey(i.Path))
+                            {
+                                if (i.Pid == 0x205C) wired = true; else if (i.Pid == 0xFA65) dongle8k = true; else { other = true; otherPid = i.Pid; }
+                            }
+                    bool ok = wired || dongle8k || other;
+                    string text = !ok ? "Receptor não encontrado"
+                        : wired ? (dongle8k ? "Com fio (cabo) + receptor 8K" : "Com fio (cabo)")
+                        : dongle8k ? "Sem fio 8K" : ModeName(otherPid);
+                    WiredPresent = wired;
+                    if (text != lastText || ok != lastOk)
+                    {
+                        lastText = text; lastOk = ok; ModeText = text;
+                        Log.W("Conexão: " + text);
+                        Fire(ok, text);
+                    }
+                }
+                Thread.Sleep(2000);
+            }
+        }
+        int lastCount = -1;
+        public bool WiredPresent;
+
+        void StartReader(HidInfo info)
+        {
+            var h = Native.CreateFile(info.Path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (h.IsInvalid) return;
+            FileStream fs;
+            try { fs = new FileStream(h, FileAccess.ReadWrite, Math.Max(info.InLen, 1), false); }
+            catch { h.Close(); return; }
+            lock (streamsLock) streams[info.Path] = fs;
+            Log.W("Lendo eventos de " + ModeName(info.Pid));
+            var t = new Thread(() =>
+            {
+                var buf = new byte[info.InLen];
+                try
+                {
+                    while (running)
+                    {
+                        int n = fs.Read(buf, 0, buf.Length);
+                        if (n <= 0) break;
+                        Handle(buf, n);
                     }
                 }
                 catch { }
-                current = null;
-                if (running) { Log.W("Receptor desconectado"); Fire(false, "Receptor desconectado"); lastOk = false; Thread.Sleep(1500); }
-            }
+                lock (streamsLock) streams.Remove(info.Path);
+                try { fs.Dispose(); } catch { }
+                Log.W("Parou de ler " + ModeName(info.Pid));
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // Relatórios de entrada: [id, 8C, tipo, a, b]
@@ -298,8 +328,9 @@ namespace FennerControl
                 }
                 catch (Exception ex) { Log.W("Erro ao enumerar: " + ex.Message); }
 
-                if (outIf != null) return SendReport(outIf, cmd, label);
+                // mouse no cabo tem prioridade (o receptor não alcança o mouse enquanto ele está no fio)
                 if (featIf != null) return SendFeatureFramed(featIf, cmd, label);
+                if (outIf != null) return SendReport(outIf, cmd, label);
                 Log.W("ENVIO " + label + " falhou: nenhuma interface de configuração encontrada");
                 return false;
             }

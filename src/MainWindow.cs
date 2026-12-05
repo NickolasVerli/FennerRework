@@ -33,6 +33,7 @@ namespace FennerControl
         Border toast; TextBlock toastText; DispatcherTimer toastTimer;
         // visão geral
         RingGauge ring; TextBlock ovPct, ovState, ovEstimate, ovUpdated, ovConn, ovDpi, ovPoll, ovProfile; HistoryChart chart; WrapPanel ovStages;
+        WrapPanel ovPolls; StackPanel ovMacros; string ovStageKey, ovPollKey, ovMacroKey;
         // macros
         bool recording; DateTime lastRecord; Macro recordTarget; Action recordRefresh;
         int selectedMacro = 0;
@@ -210,7 +211,7 @@ namespace FennerControl
             page = key;
             RadioButton nb;
             if (navButtons.TryGetValue(key, out nb) && nb.IsChecked != true) nb.IsChecked = true;
-            ring = null; chart = null;
+            ring = null; chart = null; ovPolls = null; ovMacros = null; ovStageKey = ovPollKey = ovMacroKey = null;
             FrameworkElement content;
             try
             {
@@ -283,6 +284,8 @@ namespace FennerControl
                 ovPoll.Text = MouseConfig.PollingRates[State.Config.PollingHs] + " Hz";
                 ovProfile.Text = State.Config.Name;
                 FillStageChips(ovStages);
+                FillPollChips(ovPolls);
+                FillMacros(ovMacros);
             }
             if (chart != null) chart.InvalidateVisual();
         }
@@ -361,14 +364,14 @@ namespace FennerControl
             // configuração ativa
             ovDpi = Ui.T("—", 40, Ui.Text, FontWeights.Bold);
             var dpiUnit = Ui.T("DPI", 14, Ui.Muted, FontWeights.SemiBold); dpiUnit.Margin = new Thickness(8, 22, 0, 0);
-            ovStages = new WrapPanel(); ovStages.Margin = new Thickness(0, 10, 0, 18);
+            ovStages = new WrapPanel(); ovStages.Margin = new Thickness(0, 10, 0, 2);
+            var stageHint = Ui.T("Clique em um estágio para usar na hora.", 11.5, Ui.Dim, FontWeights.Normal); stageHint.Margin = new Thickness(0, 0, 0, 18);
             ovPoll = Ui.T("—", 15, Ui.Text, FontWeights.SemiBold);
             ovProfile = Ui.T("—", 15, Ui.Text, FontWeights.SemiBold);
             var editDpi = Ui.Ghost("Ajustar DPI", (s, e) => ShowPage("dpi")); editDpi.Margin = new Thickness(0, 0, 8, 0);
             var editBtns = Ui.Ghost("Botões", (s, e) => ShowPage("buttons"));
             var cfg = Ui.Stack(Orientation.Vertical,
-                Ui.Caption("DPI ativo"), Ui.Stack(Orientation.Horizontal, ovDpi, dpiUnit), ovStages,
-                Ui.Caption("Taxa de polling"), ovPoll, Ui.Spacer(16),
+                Ui.Caption("DPI ativo"), Ui.Stack(Orientation.Horizontal, ovDpi, dpiUnit), ovStages, stageHint,
                 Ui.Caption("Perfil"), ovProfile, Ui.Spacer(20),
                 Ui.Stack(Orientation.Horizontal, editDpi, editBtns));
             var cfgCard = Ui.Card(cfg, 24);
@@ -376,31 +379,151 @@ namespace FennerControl
             grid.Children.Add(cfgCard);
             root.Children.Add(grid);
 
+            // polling e macros
+            var grid2 = new Grid(); grid2.Margin = new Thickness(0, 16, 0, 0);
+            grid2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+            grid2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            grid2.ColumnDefinitions.Add(new ColumnDefinition());
+            ovPolls = new WrapPanel(); ovPolls.Margin = new Thickness(0, 0, 0, 8);
+            var pollHint = Ui.T("Clique para trocar na hora. 4000 e 8000 Hz gastam bem mais bateria; 1000 Hz é um bom equilíbrio no dia a dia.", 12, Ui.Muted, FontWeights.Normal);
+            var pollCard = Ui.Card(Ui.Stack(Orientation.Vertical, Ui.Caption("Taxa de polling"), ovPolls, pollHint), 24);
+            grid2.Children.Add(pollCard);
+            ovMacros = new StackPanel();
+            var macroCard = Ui.Card(Ui.Stack(Orientation.Vertical, Ui.Caption("Macros"), ovMacros), 24);
+            Grid.SetColumn(macroCard, 2);
+            grid2.Children.Add(macroCard);
+            root.Children.Add(grid2);
+
             chart = new HistoryChart(); chart.Height = 150;
-            var chartCard = Ui.Card(Ui.Stack(Orientation.Vertical, Ui.Caption("Bateria nas últimas 24 horas"), chart), 24);
+            var chartHead = new Grid();
+            chartHead.ColumnDefinitions.Add(new ColumnDefinition());
+            chartHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            chartHead.Children.Add(Ui.Caption("Bateria nas últimas 24 horas"));
+            var chartNote = Ui.T("Novo ponto a cada mudança de 1% ou a cada 10 min", 11, Ui.Dim, FontWeights.Normal);
+            Grid.SetColumn(chartNote, 1); chartHead.Children.Add(chartNote);
+            var chartCard = Ui.Card(Ui.Stack(Orientation.Vertical, chartHead, chart), 24);
             chartCard.Margin = new Thickness(0, 16, 0, 0);
             root.Children.Add(chartCard);
             return root;
         }
 
+        Border Chip(string text, Brush dotColor, bool selected, bool enabled, Action click)
+        {
+            var t = Ui.T(text, 12.5, selected ? Ui.Text : Ui.Muted, selected ? FontWeights.Bold : FontWeights.SemiBold);
+            var chip = new Border(); chip.CornerRadius = new CornerRadius(9); chip.Padding = new Thickness(11, 6, 12, 6); chip.Margin = new Thickness(0, 0, 6, 6);
+            chip.Background = selected ? Ui.B("#33E63946") : Ui.CardHi;
+            chip.BorderBrush = selected ? Ui.Accent : Ui.Line; chip.BorderThickness = new Thickness(1);
+            var row = new StackPanel(); row.Orientation = Orientation.Horizontal;
+            if (dotColor != null)
+            {
+                var dot = new System.Windows.Shapes.Ellipse(); dot.Width = 8; dot.Height = 8; dot.Fill = dotColor; dot.Margin = new Thickness(0, 0, 7, 0);
+                dot.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(dot);
+            }
+            row.Children.Add(t);
+            chip.Child = row;
+            if (enabled && !selected)
+            {
+                chip.Cursor = Cursors.Hand;
+                chip.MouseEnter += (s, e) => chip.BorderBrush = Ui.B("#5A5F6B");
+                chip.MouseLeave += (s, e) => chip.BorderBrush = Ui.Line;
+                chip.MouseLeftButtonUp += (s, e) => click();
+            }
+            if (!enabled) chip.Opacity = 0.5;
+            return chip;
+        }
+
         void FillStageChips(WrapPanel p)
         {
             if (p == null) return;
-            p.Children.Clear();
             var c = State.Config;
+            string key = c.CurrentStage + "|" + string.Join(",", Array.ConvertAll(c.Dpi, x => x.ToString())) + "|" + State.Busy;
+            for (int i = 0; i < 8; i++) key += c.DpiOn[i] ? "1" : "0";
+            if (key == ovStageKey) return;
+            ovStageKey = key;
+            p.Children.Clear();
             for (int i = 0; i < 8; i++)
             {
                 if (!c.DpiOn[i] || c.Dpi[i] <= 0) continue;
-                bool cur = i == c.CurrentStage;
-                var dot = new System.Windows.Shapes.Ellipse(); dot.Width = 8; dot.Height = 8; dot.Fill = Ui.B(Ui.Rgb(c.DpiColor[i])); dot.Margin = new Thickness(0, 0, 6, 0);
-                var t = Ui.T(c.Dpi[i].ToString("N0"), 12, cur ? Ui.Text : Ui.Muted, cur ? FontWeights.Bold : FontWeights.Normal);
-                var chip = new Border(); chip.CornerRadius = new CornerRadius(8); chip.Padding = new Thickness(9, 5, 10, 5); chip.Margin = new Thickness(0, 0, 6, 6);
-                chip.Background = cur ? Ui.B("#33E63946") : Ui.CardHi;
-                chip.BorderBrush = cur ? Ui.Accent : Ui.Line; chip.BorderThickness = new Thickness(1);
-                var row = Ui.Stack(Orientation.Horizontal, dot, t); dot.VerticalAlignment = VerticalAlignment.Center;
-                chip.Child = row;
-                p.Children.Add(chip);
+                int idx = i;
+                p.Children.Add(Chip(c.Dpi[i].ToString("N0"), Ui.B(Ui.Rgb(c.DpiColor[i])), i == c.CurrentStage, !State.Busy, () =>
+                {
+                    State.Config.CurrentStage = idx; State.SaveConfig();
+                    State.QuickApply("dpi");
+                    RefreshLive();
+                }));
             }
+        }
+
+        void FillPollChips(WrapPanel p)
+        {
+            if (p == null) return;
+            var c = State.Config;
+            string key = c.PollingHs + "|" + State.Busy;
+            if (key == ovPollKey) return;
+            ovPollKey = key;
+            p.Children.Clear();
+            for (int i = 0; i < 7; i++)
+            {
+                int idx = i;
+                p.Children.Add(Chip(MouseConfig.PollingRates[i] + " Hz", null, i == c.PollingHs, !State.Busy, () =>
+                {
+                    State.Config.PollingHs = idx; State.SaveConfig();
+                    State.QuickApply("polling");
+                    RefreshLive();
+                }));
+            }
+        }
+
+        void FillMacros(StackPanel p)
+        {
+            if (p == null) return;
+            var c = State.Config;
+            string key = State.Busy + "|";
+            foreach (var m in c.Macros) key += m.Name + "/" + m.Events.Count + ";";
+            foreach (var b in c.Buttons) key += b.Func + ":" + b.MacroName + ";";
+            if (key == ovMacroKey) return;
+            ovMacroKey = key;
+            p.Children.Clear();
+            if (c.Macros.Count == 0)
+            {
+                p.Children.Add(Ui.T("Nenhuma macro criada.", 13, Ui.Muted, FontWeights.Normal));
+                var create = Ui.Ghost("Criar macro", (s, e) => { selectedMacro = 0; ShowPage("macros"); });
+                create.HorizontalAlignment = HorizontalAlignment.Left; create.Margin = new Thickness(0, 12, 0, 0);
+                p.Children.Add(create);
+                return;
+            }
+            bool anyAssigned = false;
+            for (int mi = 0; mi < c.Macros.Count; mi++)
+            {
+                var m = c.Macros[mi]; int idx = mi;
+                var on = new List<string>();
+                foreach (var pb in MouseConfig.Physical)
+                {
+                    var b = c.Buttons[pb.Slot];
+                    if (b.Func == FuncCatalog.MacroFunc && b.MacroName == m.Name) on.Add(pb.Name.ToLowerInvariant());
+                }
+                if (on.Count > 0) anyAssigned = true;
+                var row = new Grid(); row.Margin = new Thickness(0, 0, 0, 6);
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var name = Ui.Stack(Orientation.Vertical, Ui.T(m.Name, 13.5, Ui.Text, FontWeights.SemiBold),
+                    Ui.T(on.Count > 0 ? "No " + string.Join(", ", on.ToArray()) : "Não atribuída a nenhum botão", 11.5, on.Count > 0 ? Ui.Green : Ui.Muted, FontWeights.Normal));
+                row.Children.Add(name);
+                var edit = Ui.Ghost("Editar", (s, e) => { selectedMacro = idx; ShowPage("macros"); }); edit.Height = 30;
+                Grid.SetColumn(edit, 1); row.Children.Add(edit);
+                var box = new Border(); box.Background = Ui.CardHi; box.CornerRadius = new CornerRadius(10); box.Padding = new Thickness(12, 8, 8, 8); box.Margin = new Thickness(0, 0, 0, 6);
+                box.Child = row;
+                p.Children.Add(box);
+            }
+            var def = Ui.Ghost("Padrão (botões de fábrica, sem macros)", (s, e) =>
+            {
+                if (!Ui.Confirm(this, "Voltar ao padrão", "Todos os botões voltam para a função de fábrica e nenhuma macro fica ativa. As macros continuam salvas na lista.", "Voltar ao padrão")) return;
+                State.ResetButtonsToDefault();
+            });
+            def.HorizontalAlignment = HorizontalAlignment.Left; def.Margin = new Thickness(0, 6, 0, 0);
+            def.IsEnabled = !State.Busy;
+            def.ToolTip = anyAssigned ? "Remove as macros dos botões e grava no mouse" : "Os botões já estão sem macros";
+            p.Children.Add(def);
         }
 
         // ============================================================ DPI

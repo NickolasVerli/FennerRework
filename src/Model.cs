@@ -248,15 +248,13 @@ namespace FennerControl
         public List<Macro> Macros = new List<Macro>();
 
         public static readonly int[] PollingRates = { 125, 250, 500, 1000, 2000, 4000, 8000 };
+        // Botões configuráveis. O botão de DPI (slot 3) e a rolagem da roda (16/17) ficam com a função de fábrica.
         public static readonly PhysicalButton[] Physical = {
             new PhysicalButton(0, "Botão esquerdo", "Botão 1"),
             new PhysicalButton(1, "Botão direito", "Botão 2"),
             new PhysicalButton(2, "Clique da roda", "Botão 3"),
             new PhysicalButton(6, "Lateral frontal", "Botão 4"),
-            new PhysicalButton(7, "Lateral traseiro", "Botão 5"),
-            new PhysicalButton(3, "Botão de DPI", "Embaixo"),
-            new PhysicalButton(16, "Roda para cima", "Rolagem"),
-            new PhysicalButton(17, "Roda para baixo", "Rolagem")
+            new PhysicalButton(7, "Lateral traseiro", "Botão 5")
         };
 
         public MouseConfig()
@@ -585,39 +583,87 @@ namespace FennerControl
     }
 
     // ------------------------------------------------------------ histórico de bateria
+    public class HistPoint
+    {
+        public DateTime Time; public int Pct; public bool Charging;
+        public HistPoint(DateTime t, int p, bool c) { Time = t; Pct = p; Charging = c; }
+    }
+
     public class History
     {
-        public List<KeyValuePair<DateTime, int>> Points = new List<KeyValuePair<DateTime, int>>();
+        // Um ponto é gravado quando a porcentagem ou o estado de carga mudam, ou a cada 10 min sem mudança.
+        public List<HistPoint> Points = new List<HistPoint>();
         static string FilePath { get { return Path.Combine(AppPaths.Dir, "history.csv"); } }
-        DateTime lastSaved = DateTime.MinValue; int lastPct = -1;
+        DateTime lastSaved = DateTime.MinValue; int lastPct = -1; bool lastCharging;
 
         public void Load()
         {
             try
             {
                 if (!File.Exists(FilePath)) return;
-                DateTime limit = DateTime.Now.AddHours(-48);
+                DateTime limit = DateTime.Now.AddDays(-7);
                 foreach (var line in File.ReadAllLines(FilePath))
                 {
                     var p = line.Split(';'); if (p.Length < 2) continue;
                     DateTime t; int v;
                     if (DateTime.TryParse(p[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out t) && int.TryParse(p[1], out v) && t > limit)
-                        Points.Add(new KeyValuePair<DateTime, int>(t, v));
+                        Points.Add(new HistPoint(t, v, p.Length > 2 && p[2] == "1"));
                 }
                 var sb = new StringBuilder();
-                foreach (var kv in Points) sb.Append(kv.Key.ToString("s", CultureInfo.InvariantCulture)).Append(';').Append(kv.Value).Append("\r\n");
+                foreach (var h in Points) sb.Append(Line(h));
                 File.WriteAllText(FilePath, sb.ToString());
             }
             catch { }
         }
 
-        public void Add(int pct)
+        static string Line(HistPoint h)
+        {
+            return h.Time.ToString("s", CultureInfo.InvariantCulture) + ";" + h.Pct + ";" + (h.Charging ? "1" : "0") + "\r\n";
+        }
+
+        public void Add(int pct, bool charging)
         {
             var now = DateTime.Now;
-            if (pct == lastPct && (now - lastSaved).TotalMinutes < 10) return;
-            lastPct = pct; lastSaved = now;
-            Points.Add(new KeyValuePair<DateTime, int>(now, pct));
-            try { File.AppendAllText(FilePath, now.ToString("s", CultureInfo.InvariantCulture) + ";" + pct + "\r\n"); } catch { }
+            if (pct == lastPct && charging == lastCharging && (now - lastSaved).TotalMinutes < 10) return;
+            lastPct = pct; lastCharging = charging; lastSaved = now;
+            var h = new HistPoint(now, pct, charging);
+            Points.Add(h);
+            try { File.AppendAllText(FilePath, Line(h)); } catch { }
+        }
+
+        // Estimativa a partir do trecho contínuo mais recente no mesmo estado (carregando ou descarregando)
+        public string Estimate(int pct, bool charging, out bool ready)
+        {
+            ready = false;
+            if (charging && pct >= 100) { ready = true; return "Carga completa"; }
+            int i = Points.Count - 1;
+            if (i < 0) return "Calculando...";
+            int start = -1;
+            for (int k = i; k >= 0; k--)
+            {
+                var p = Points[k];
+                if (p.Charging != charging) break;
+                if (k < i)
+                {
+                    var next = Points[k + 1];
+                    if ((next.Time - p.Time).TotalHours > 6) break;
+                    if (!charging && p.Pct < next.Pct - 1) break;
+                    if (charging && p.Pct > next.Pct + 1) break;
+                }
+                start = k;
+            }
+            if (start < 0) return "Calculando...";
+            var s = Points[start];
+            int dp = Math.Abs(pct - s.Pct);
+            double hours = (DateTime.Now - s.Time).TotalHours;
+            if (dp >= 2 && hours >= 0.15)
+            {
+                double rate = dp / hours;
+                double remain = charging ? (100 - pct) / rate : pct / rate;
+                ready = true;
+                return State.FormatDuration(remain) + (charging ? " até 100%" : " restantes");
+            }
+            return charging ? "Calculando (aguardando +2%)" : "Calculando (aguardando −2%)";
         }
     }
 }

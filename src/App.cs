@@ -31,8 +31,6 @@ namespace FennerControl
         public static event Action LiveUpdated;      // bateria / conexão / estágio
         public static event Action<string, bool> ApplyFinished;
 
-        // estimativa de tempo
-        static ChargeState estMode = ChargeState.Unknown; static DateTime estStart; static int estStartPct;
         public static string Estimate = "Calculando...";
         static bool notifiedLow, notifiedCritical, notifiedFull;
         public static Action<string, string, int> Notify;   // título, texto, 0 info 1 aviso 2 erro
@@ -311,6 +309,50 @@ namespace FennerControl
 
         static void Raise2(Action<string, bool> e, string m, bool ok) { if (e != null) e(m, ok); }
 
+        // Envia na hora um único grupo (usado pelos atalhos da Visão geral)
+        public static void QuickApply(string group)
+        {
+            if (Busy) { Raise2(ApplyFinished, "Aguarde o envio anterior terminar.", false); return; }
+            var target = Config.Clone();
+            byte[] cmd; string label;
+            if (group == "dpi") { cmd = Protocol.Dpi(target); label = "DPI"; }
+            else if (group == "polling") { cmd = Protocol.Polling(target); label = "Taxa de polling"; }
+            else { cmd = Protocol.Keys(target); label = "Botões"; }
+            Busy = true; BusyText = "Enviando " + label + "..."; Raise(LiveUpdated);
+            var t = new Thread(() =>
+            {
+                bool ok = false;
+                try { ok = Link.Send(cmd, label); } catch (Exception ex) { Log.W("Erro: " + ex); }
+                Post(() =>
+                {
+                    Busy = false;
+                    if (ok)
+                    {
+                        if (group == "dpi")
+                        {
+                            Applied.Dpi = (int[])target.Dpi.Clone(); Applied.DpiOn = (bool[])target.DpiOn.Clone();
+                            Applied.DpiColor = (int[])target.DpiColor.Clone(); Applied.CurrentStage = target.CurrentStage;
+                            Applied.Lod = target.Lod; Applied.Ripple = target.Ripple; Applied.AngleSnap = target.AngleSnap; Applied.MotionSync = target.MotionSync;
+                        }
+                        else if (group == "polling") Applied.PollingHs = target.PollingHs;
+                        else for (int i = 0; i < 18; i++) Applied.Buttons[i] = target.Buttons[i].Clone();
+                        try { Applied.SaveTo(ApplyFile); } catch { }
+                    }
+                    Raise(LiveUpdated); Raise(Changed);
+                    Raise2(ApplyFinished, ok ? label + " aplicado no mouse." : "Falha ao enviar " + label + ". O mouse está conectado?", ok);
+                });
+            });
+            t.IsBackground = true; t.Start();
+        }
+
+        public static void ResetButtonsToDefault()
+        {
+            var d = new MouseConfig();
+            for (int i = 0; i < 18; i++) Config.Buttons[i] = d.Buttons[i];
+            SaveConfig();
+            QuickApply("buttons");
+        }
+
         public static void Discard()
         {
             string name = Config.Name;
@@ -324,22 +366,10 @@ namespace FennerControl
         {
             bool first = Battery < 0;
             Battery = pct; Charge = st; LastReport = DateTime.Now;
-            History.Add(pct);
             bool charging = st == ChargeState.Charging || st == ChargeState.Full;
-
-            ChargeState mode = charging ? ChargeState.Charging : ChargeState.Discharging;
-            if (estMode != mode) { estMode = mode; estStart = LastReport; estStartPct = pct; Estimate = "Calculando..."; }
-            else
-            {
-                int delta = pct - estStartPct; double hours = (LastReport - estStart).TotalHours;
-                if (charging && pct >= 100) Estimate = "Carga completa";
-                else if (Math.Abs(delta) >= 2 && hours > 0)
-                {
-                    double rate = Math.Abs(delta) / hours;
-                    double remain = charging ? (100 - pct) / rate : pct / rate;
-                    Estimate = FormatDuration(remain) + (charging ? " até 100%" : " restantes");
-                }
-            }
+            History.Add(pct, charging);
+            bool ready;
+            Estimate = History.Estimate(pct, charging, out ready);
 
             if (Notify != null)
             {

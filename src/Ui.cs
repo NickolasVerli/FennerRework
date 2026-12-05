@@ -330,10 +330,10 @@ namespace FennerControl
 
             DateTime end = DateTime.Now, start = end.AddHours(-24);
             var pts = new List<Point>();
-            foreach (var kv in State.History.Points)
+            foreach (var hp in State.History.Points)
             {
-                if (kv.Key < start) continue;
-                pts.Add(new Point(w * (kv.Key - start).TotalSeconds / (end - start).TotalSeconds, h - h * kv.Value / 100.0));
+                if (hp.Time < start) continue;
+                pts.Add(new Point(w * (hp.Time - start).TotalSeconds / (end - start).TotalSeconds, h - h * hp.Pct / 100.0));
             }
             if (State.Battery >= 0) pts.Add(new Point(w, h - h * State.Battery / 100.0));
             if (pts.Count < 2)
@@ -413,9 +413,6 @@ namespace FennerControl
             Marker(dc, 2, M(ox + 90, oy + 112), "3");
             Marker(dc, 6, M(ox - 24, oy + 167), "4");
             Marker(dc, 7, M(ox - 24, oy + 207), "5");
-            Marker(dc, 3, M(ox + 90, oy + 160), "D");
-            Marker(dc, 16, M(ox + 120, oy + 30), "↑");
-            Marker(dc, 17, M(ox + 120, oy + 98), "↓");
         }
 
         void Marker(DrawingContext dc, int slot, Point c, string label)
