@@ -93,24 +93,6 @@ namespace FennerControl
             {
                 try { cfg = MouseConfig.LoadFrom(ProfilePath(Settings.ActiveProfile)); } catch (Exception ex) { Log.W("Perfil inválido: " + ex.Message); }
             }
-            if (cfg == null)
-            {
-                // primeira execução: importa a configuração atual do software original
-                try
-                {
-                    var imported = MouseConfig.ImportLegacy(AppPaths.LegacyProfiles);
-                    if (imported.Count > 0)
-                    {
-                        foreach (var c in imported)
-                        {
-                            if (!File.Exists(ProfilePath(c.Name))) c.SaveTo(ProfilePath(c.Name));
-                        }
-                        cfg = imported[imported.Count - 1];
-                        Log.W("Importados " + imported.Count + " perfil(is) do software original");
-                    }
-                }
-                catch (Exception ex) { Log.W("Falha ao importar pro.data: " + ex.Message); }
-            }
             if (cfg == null) cfg = new MouseConfig();
             Config = cfg;
             Settings.ActiveProfile = cfg.Name; Settings.Save();
@@ -493,6 +475,7 @@ namespace FennerControl
     // ------------------------------------------------------------ entrada
     public static class Program
     {
+        public const string Version = "2.1";
         [STAThread]
         public static void Main(string[] args)
         {
@@ -524,7 +507,7 @@ namespace FennerControl
 
         static void Run(string[] args)
         {
-            Log.W("Iniciando Fenner Control 2.0");
+            Log.W("Iniciando Fenner Control " + Version);
             var app = new Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             app.DispatcherUnhandledException += (s, e) =>

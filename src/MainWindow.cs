@@ -48,8 +48,8 @@ namespace FennerControl
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             try
             {
-                string ico = Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly().Location), "fenner.ico");
-                if (File.Exists(ico)) Icon = BitmapFrame.Create(new Uri(ico));
+                var st = typeof(MainWindow).Assembly.GetManifestResourceStream("FennerControl.fenner.ico");
+                if (st != null) Icon = BitmapFrame.Create(st, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             }
             catch { }
             var chrome = new System.Windows.Shell.WindowChrome();
@@ -1188,14 +1188,6 @@ namespace FennerControl
                 }
                 catch (Exception ex) { Ui.Info(this, "Não foi possível importar", ex.Message); }
             }));
-            pb.Children.Add(btn("Importar do software original", (s, e) =>
-            {
-                var list = MouseConfig.ImportLegacy(AppPaths.LegacyProfiles);
-                if (list.Count == 0) { Ui.Info(this, "Nada encontrado", "Não encontrei perfis em " + AppPaths.LegacyProfiles + "."); return; }
-                string last = null;
-                foreach (var p in list) { p.Name = State.UniqueProfileName(p.Name + " (original)"); p.SaveTo(State.ProfilePath(p.Name)); last = p.Name; }
-                State.SwitchProfile(last); ShowToast(list.Count + " perfil(is) importado(s).", true); ShowPage("settings");
-            }));
             prof.Children.Add(pb);
             root.Children.Add(Ui.Card(prof, 24));
 
@@ -1214,13 +1206,6 @@ namespace FennerControl
                     State.Apply(true, true);
                     ShowPage("settings");
                 })));
-            mouse.Children.Add(Ui.Divider());
-            mouse.Children.Add(Ui.SettingRow("Software original", "Abre o programa da PCYES (pede permissão de administrador).",
-                Ui.Ghost("Abrir", (s, e) =>
-                {
-                    try { Process.Start(AppPaths.LegacyExe); }
-                    catch (Exception ex) { Ui.Info(this, "Não foi possível abrir", ex.Message); }
-                })));
             var mCard = Ui.Card(mouse, 24); mCard.Margin = new Thickness(0, 16, 0, 0);
             root.Children.Add(mCard);
 
@@ -1235,7 +1220,7 @@ namespace FennerControl
             var aCard = Ui.Card(app, 24); aCard.Margin = new Thickness(0, 16, 0, 0);
             root.Children.Add(aCard);
 
-            var about = Ui.T("Fenner Control 2.0 · projeto pessoal, sem vínculo com a PCYES. O protocolo foi mapeado a partir do software original para uso próprio.", 11.5, Ui.Dim, FontWeights.Normal);
+            var about = Ui.T("Fenner Control " + Program.Version + " · software independente e pessoal para o mouse PCYES Fenner 8K. Sem vínculo com a PCYES.", 11.5, Ui.Dim, FontWeights.Normal);
             about.Margin = new Thickness(4, 18, 0, 0);
             root.Children.Add(about);
             return root;

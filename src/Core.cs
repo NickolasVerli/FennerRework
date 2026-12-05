@@ -31,8 +31,6 @@ namespace FennerControl
                 return d;
             }
         }
-        public const string LegacyExe = @"C:\Program Files (x86)\Fenner\Mouse.exe";
-        public const string LegacyProfiles = @"C:\Program Files (x86)\Fenner\Data\ms_1\pro.data";
     }
 
     public static class Log
@@ -591,7 +589,7 @@ namespace FennerControl
             return packets;
         }
 
-        // Divide um pacote 09 em dois relatórios de 64 bytes, como o software original faz no receptor 8K
+        // Divide um pacote 09 em dois relatórios de 64 bytes, formato aceito pelo mouse no cabo
         public static List<byte[]> SplitMacroPacket(byte[] p)
         {
             var list = new List<byte[]>();

@@ -22,7 +22,7 @@ namespace FennerControl
         public const int MacroFunc = 17;
         public const int Disabled = 0;
 
-        // id interno -> bytes enviados ao mouse (tabela extraída do software original)
+        // id interno -> bytes enviados ao mouse 
         static readonly int[,] wire = {
             {0,1,0,0},{1,2,0,0},{2,3,0,0},{3,4,0,0},{4,6,0,0},{5,5,0,0},{9,7,0,0},{10,8,0,0},{11,9,0,0},{12,10,0,0},
             {13,11,0,0},{14,12,0,0},{6,13,0,0},{7,14,0,0},{8,15,0,0},{16,17,0,0},{17,18,0,0},{19,19,0,0},{115,20,0,0},{21,43,0,0},
@@ -424,98 +424,6 @@ namespace FennerControl
         public void SaveTo(string path) { File.WriteAllText(path, Serialize(), Encoding.UTF8); }
         public static MouseConfig LoadFrom(string path) { var c = new MouseConfig(); c.Load(File.ReadAllText(path, Encoding.UTF8)); return c; }
 
-        // ------------------------------------------------ importação do software original (pro.data)
-        const int ProfileSize = 0x18CA8;
-
-        public static List<MouseConfig> ImportLegacy(string path)
-        {
-            var list = new List<MouseConfig>();
-            if (!File.Exists(path)) return list;
-            byte[] d = File.ReadAllBytes(path);
-            int count = (d.Length - 4) / ProfileSize;
-            for (int p = 0; p < count; p++)
-            {
-                int o = 4 + p * ProfileSize;
-                bool any = false;
-                for (int i = 0; i < 64 && !any; i++) if (d[o + i] != 0) any = true;
-                if (!any) continue;
-                list.Add(ParseLegacy(d, o));
-            }
-            return list;
-        }
-
-        static int I32(byte[] d, int o) { return BitConverter.ToInt32(d, o); }
-
-        static MouseConfig ParseLegacy(byte[] d, int P)
-        {
-            var c = new MouseConfig();
-            c.Name = WStr(d, P, 32);
-            if (c.Name.Length == 0) c.Name = "Importado";
-            for (int i = 0; i < 8; i++)
-            {
-                c.Dpi[i] = I32(d, P + 0x8C4 + i * 4) * 50;
-                c.DpiOn[i] = I32(d, P + 0x904 + i * 4) == 1;
-                int o = P + 0x968 + i * 4;
-                c.DpiColor[i] = (d[o] << 16) | (d[o + 1] << 8) | d[o + 2];
-            }
-            c.CurrentStage = I32(d, P + 0x930);
-            c.PollingHs = I32(d, P + 0x938);
-            c.Lod = I32(d, P + 0x8B4);
-            c.Ripple = I32(d, P + 0x940);
-            c.AngleSnap = I32(d, P + 0x944);
-            c.MotionSync = I32(d, P + 0x948);
-            c.LightBrightness = I32(d, P + 0x924);
-            c.LightSpeed = I32(d, P + 0x928);
-            c.SleepDeep = I32(d, P + 0x92C);
-            c.SleepLight = I32(d, P + 0x94C);
-            c.LightMode = I32(d, P + 0x950);
-            c.Debounce = I32(d, P + 0x95C);
-            c.LightColor = new[] { d[P + 0x964], d[P + 0x965], d[P + 0x966] };
-            for (int i = 0; i < 18; i++)
-            {
-                int K = P + 0x9A8 + i * 0x1020;
-                var b = new ButtonAssign();
-                b.Func = d[K + 1];
-                b.Key = d[K + 3];
-                b.Mod = d[K + 7];
-                if (b.Func == FuncCatalog.MacroFunc)
-                {
-                    b.MacroMode = I32(d, K + 0x0C);
-                    b.MacroLoops = Math.Max(1, I32(d, K + 0x40));
-                    var m = new Macro();
-                    m.Name = WStr(d, K + 0x10, 24);
-                    if (m.Name.Length == 0) m.Name = "Macro do botão " + (i + 1);
-                    int n = BitConverter.ToUInt16(d, K + 0x44);
-                    for (int e = 0; e < n && e < 180; e++)
-                    {
-                        int E = K + 0x440 + e * 16;
-                        var ev = new MacroEvent();
-                        ev.Key = d[E + 1]; ev.Type = d[E + 2]; ev.Delay = BitConverter.ToUInt16(d, E + 4);
-                        ev.Dx = I32(d, E + 8); ev.Dy = I32(d, E + 12);
-                        m.Events.Add(ev);
-                    }
-                    string baseName = m.Name; int suffix = 2;
-                    while (c.FindMacro(m.Name) != null) m.Name = baseName + " " + (suffix++);
-                    c.Macros.Add(m);
-                    b.MacroName = m.Name;
-                }
-                c.Buttons[i] = b;
-            }
-            c.Sanitize();
-            return c;
-        }
-
-        static string WStr(byte[] d, int o, int maxChars)
-        {
-            var sb = new StringBuilder();
-            for (int i = 0; i < maxChars; i++)
-            {
-                char ch = (char)BitConverter.ToUInt16(d, o + i * 2);
-                if (ch == 0) break;
-                sb.Append(ch);
-            }
-            return sb.ToString();
-        }
     }
 
     // ------------------------------------------------------------ preferências do app

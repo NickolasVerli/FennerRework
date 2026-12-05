@@ -1,4 +1,6 @@
-FennerControl.exe
+dist/*.pdb
 build-log.txt
 *.log
 FennerProbe-log.txt
+FennerControl.exe
+!dist/FennerControl.exe

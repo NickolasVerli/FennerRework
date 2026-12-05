@@ -1,6 +1,6 @@
 # Fenner Control
 
-Software completo e pessoal para o mouse **PCYES Fenner 8K** (PMGFBV8K), feito para substituir o
+Software completo, independente e pessoal para o mouse **PCYES Fenner 8K** (PMGFBV8K), feito para substituir o
 programa original com uma interface moderna. Uso pessoal, sem vínculo com a PCYES.
 
 ## O que ele faz
@@ -14,17 +14,21 @@ programa original com uma interface moderna. Uso pessoal, sem vínculo com a PCY
   "repetir N vezes", "até apertar outra tecla" e "enquanto segurar"
 - **Desempenho**: polling de 125 a 8000 Hz, LOD 1/2 mm, debounce, ripple control, angle snapping e motion sync
 - **Energia**: tempos de repouso leve e profundo
-- **Perfis**: vários perfis, exportar/importar e importação automática do software original (`pro.data`)
+- **Perfis**: vários perfis, exportar e importar
 - Só envia ao mouse o que mudou; tudo fica registrado em `%APPDATA%\FennerControl\fenner.log`
 
 ## Como instalar
 
-1. Baixe o repositório (Code → Download ZIP) e extraia.
-2. Dê dois cliques em `build.cmd`. Ele compila com o compilador C#/WPF que já vem no Windows
-   (.NET Framework 4.x) e abre o `FennerControl.exe`. Não precisa instalar nada.
-3. Em **Configurações**, ligue **Iniciar com o Windows** se quiser.
+O executável pronto fica em `dist/FennerControl.exe`. É um arquivo único (ícone e tema embutidos)
+e roda em qualquer Windows 10/11 sem instalar nada além do que já vem no sistema (.NET Framework 4.8).
 
-Na primeira execução, se o software original estiver instalado, os perfis dele são importados.
+- **Usar direto:** abra `dist/FennerControl.exe`.
+- **Instalar:** dê dois cliques em `instalar.cmd`. Ele copia o app para
+  `%LOCALAPPDATA%\Programs\Fenner Control` e cria atalhos no Menu Iniciar e na Área de Trabalho.
+  `desinstalar.cmd` remove (os perfis continuam em `%APPDATA%\FennerControl`).
+- **Compilar de novo:** `build.cmd` gera um novo `dist/FennerControl.exe` a partir de `src/`.
+
+Não depende do software original da PCYES: pode desinstalá-lo.
 
 ## Protocolo (receptor 8K, VID `1D57` PID `205C`)
 
