@@ -99,6 +99,8 @@ namespace FennerControl
         [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr p, ref HIDP_CAPS c);
         [DllImport("hid.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool HidD_SetFeature(SafeFileHandle h, byte[] buf, int len);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool WriteFile(SafeFileHandle h, byte[] buf, int len, out int written, IntPtr overlapped);
     }
 
     public class HidInfo
@@ -108,6 +110,7 @@ namespace FennerControl
         public ushort UsagePage;
         public ushort Usage;
         public int InLen;
+        public int OutLen;
         public int FeatLen;
     }
 
@@ -156,7 +159,7 @@ namespace FennerControl
                     Native.HidP_GetCaps(pp, ref c); Native.HidD_FreePreparsedData(pp);
                     var info = new HidInfo();
                     info.Path = path; info.Pid = a.ProductID; info.UsagePage = c.UsagePage; info.Usage = c.Usage;
-                    info.InLen = c.InputReportByteLength; info.FeatLen = c.FeatureReportByteLength;
+                    info.InLen = c.InputReportByteLength; info.OutLen = c.OutputReportByteLength; info.FeatLen = c.FeatureReportByteLength;
                     result.Add(info);
                 }
                 finally { h.Close(); }
@@ -213,8 +216,14 @@ namespace FennerControl
                     Thread.Sleep(3000);
                     continue;
                 }
-                ModeText = input.Pid == 0x205C ? "Sem fio 8K" : (input.Pid == 0xFA60 ? "Com fio" : "PID " + input.Pid.ToString("X4"));
+                ModeText = input.Pid == 0xFA65 ? "Sem fio 8K" : input.Pid == 0x205C ? "Sem fio" : input.Pid == 0xFA60 ? "Com fio" : "PID " + input.Pid.ToString("X4");
                 Log.W("Receptor conectado: " + ModeText + " " + input.Path);
+                try
+                {
+                    foreach (var i in Enumerate())
+                        Log.W(string.Format("  interface PID {0:X4} UP {1:X4} U {2:X2} in={3} out={4} feat={5}", i.Pid, i.UsagePage, i.Usage, i.InLen, i.OutLen, i.FeatLen));
+                }
+                catch { }
                 Fire(true, ModeText);
                 lastOk = true; first = false;
                 var buf = new byte[input.InLen];
@@ -271,29 +280,100 @@ namespace FennerControl
             }
         }
 
-        public bool SendFeature(byte[] data, string label)
+        // Envia um comando lógico (04, 05, 06, 08, 0C ou um pacote de macro 09 de 0x6F bytes).
+        // Receptor 8K (FA65): relatórios de saída de 65 bytes na interface FF00/01, como a hiddriver_8k.dll.
+        // Demais receptores (205C, FA60): feature reports na interface 0x0B, como a hiddriver_1/2.dll.
+        public bool Send(byte[] cmd, string label)
         {
             lock (sendLock)
             {
-                HidInfo f = null;
+                HidInfo outIf = null, featIf = null;
                 try
                 {
                     foreach (var i in Enumerate())
-                        if (i.UsagePage == 0x000B && i.FeatLen > 0) { f = i; break; }
+                    {
+                        if (outIf == null && i.UsagePage == 0xFF00 && i.Usage == 0x01 && i.OutLen >= 64) outIf = i;
+                        if (featIf == null && i.UsagePage == 0x000B && i.FeatLen > 0) featIf = i;
+                    }
                 }
                 catch (Exception ex) { Log.W("Erro ao enumerar: " + ex.Message); }
-                if (f == null)
+
+                if (outIf != null) return SendReport(outIf, cmd, label);
+                if (featIf != null) return SendFeatureFramed(featIf, cmd, label);
+                Log.W("ENVIO " + label + " falhou: nenhuma interface de configuração encontrada");
+                return false;
+            }
+        }
+
+        static void Sum(byte[] b, int from, int toExclusive, int hiIndex)
+        {
+            int s = 0;
+            for (int i = from; i < toExclusive; i++) s += b[i];
+            b[hiIndex] = (byte)((s >> 8) & 0xFF);
+            b[hiIndex + 1] = (byte)(s & 0xFF);
+        }
+
+        bool SendReport(HidInfo f, byte[] cmd, string label)
+        {
+            var frames = new List<byte[]>();
+            if (cmd[0] == 0x09)
+            {
+                var src = new byte[120];
+                Array.Copy(cmd, src, Math.Min(cmd.Length, 120));
+                var a = new byte[f.OutLen];
+                a[0] = 0x04; a[1] = 0x40; a[2] = 0x00;
+                Array.Copy(src, 0, a, 3, 0x3B);
+                Sum(a, 0, 0x3E, 0x3E);
+                var b = new byte[f.OutLen];
+                b[0] = 0x04; b[1] = 0x39; b[2] = 0x01;
+                Array.Copy(src, 0x3B, b, 3, 0x34);
+                Sum(b, 0, 0x37, 0x37);
+                frames.Add(a); frames.Add(b);
+            }
+            else
+            {
+                var a = new byte[f.OutLen];
+                int len = Math.Min(cmd.Length, f.OutLen - 5);
+                a[0] = 0x04; a[1] = (byte)(len + 5); a[2] = 0x00;
+                Array.Copy(cmd, 0, a, 3, len);
+                Sum(a, 0, len + 3, len + 3);
+                frames.Add(a);
+            }
+            using (var h = Native.CreateFile(f.Path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            {
+                if (h.IsInvalid)
                 {
-                    Log.W("ENVIO " + label + " falhou: interface de configuração (Usage Page 0x0B) não encontrada");
+                    Log.W("ENVIO " + label + " falhou: não abriu a interface FF00 (erro " + Marshal.GetLastWin32Error() + ")");
                     return false;
                 }
-                using (var h = Native.CreateFile(f.Path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                for (int k = 0; k < frames.Count; k++)
                 {
-                    if (h.IsInvalid)
-                    {
-                        Log.W("ENVIO " + label + " falhou: não abriu a interface (erro " + Marshal.GetLastWin32Error() + ")");
-                        return false;
-                    }
+                    int written;
+                    bool ok = Native.WriteFile(h, frames[k], frames[k].Length, out written, IntPtr.Zero);
+                    int err = ok ? 0 : Marshal.GetLastWin32Error();
+                    Log.W("ENVIO " + label + " [saída " + frames[k].Length + "] " + (ok ? "OK" : "FALHOU erro " + err) + ": " + Log.Hex(frames[k], Math.Min(frames[k].Length, 64)));
+                    if (!ok) return false;
+                    if (k < frames.Count - 1) Thread.Sleep(200);
+                }
+            }
+            return true;
+        }
+
+        bool SendFeatureFramed(HidInfo f, byte[] cmd, string label)
+        {
+            var frames = new List<byte[]>();
+            if (cmd[0] == 0x09) frames.AddRange(Protocol.SplitMacroPacket(cmd));
+            else frames.Add(cmd);
+            using (var h = Native.CreateFile(f.Path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            {
+                if (h.IsInvalid)
+                {
+                    Log.W("ENVIO " + label + " falhou: não abriu a interface 0x0B (erro " + Marshal.GetLastWin32Error() + ")");
+                    return false;
+                }
+                for (int k = 0; k < frames.Count; k++)
+                {
+                    var data = frames[k];
                     bool ok = Native.HidD_SetFeature(h, data, data.Length);
                     int err = ok ? 0 : Marshal.GetLastWin32Error();
                     if (!ok && data.Length < f.FeatLen)
@@ -302,12 +382,13 @@ namespace FennerControl
                         Array.Copy(data, pad, data.Length);
                         ok = Native.HidD_SetFeature(h, pad, pad.Length);
                         if (!ok) err = Marshal.GetLastWin32Error();
-                        Log.W("ENVIO " + label + " (com preenchimento até " + f.FeatLen + ") " + (ok ? "OK" : "FALHOU erro " + err));
                     }
-                    Log.W("ENVIO " + label + " [" + data.Length + "] " + (ok ? "OK" : "FALHOU erro " + err) + ": " + Log.Hex(data, data.Length));
-                    return ok;
+                    Log.W("ENVIO " + label + " [feature " + data.Length + "] " + (ok ? "OK" : "FALHOU erro " + err) + ": " + Log.Hex(data, data.Length));
+                    if (!ok) return false;
+                    if (k < frames.Count - 1) Thread.Sleep(200);
                 }
             }
+            return true;
         }
     }
 

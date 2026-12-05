@@ -235,7 +235,7 @@ namespace FennerControl
                 }
                 if (!changed) continue;
                 var j = new Job(); j.Label = "Macro \"" + m.Name + "\""; j.DelayBetween = 200; j.DelayAfter = 500;
-                foreach (var p in packets) j.Reports.AddRange(Protocol.SplitMacroPacket(p));
+                j.Reports.AddRange(packets);
                 jobs.Add(j);
             }
             return jobs;
@@ -283,7 +283,7 @@ namespace FennerControl
                         Post(() => { BusyText = "Enviando " + label + "..."; Raise(LiveUpdated); });
                         for (int i = 0; i < j.Reports.Count; i++)
                         {
-                            if (!Link.SendFeature(j.Reports[i], j.Label)) { ok = false; failed = j.Label; break; }
+                            if (!Link.Send(j.Reports[i], j.Label)) { ok = false; failed = j.Label; break; }
                             if (i < j.Reports.Count - 1 && j.DelayBetween > 0) Thread.Sleep(j.DelayBetween);
                         }
                         Thread.Sleep(j.DelayAfter);
